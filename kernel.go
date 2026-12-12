@@ -90,7 +90,7 @@ func kernelBuild(c Config, geo map[string][]string, suspended map[string]bool) (
 		marks[x.mark] = true
 		if o.Enabled {
 			if o.ExitNode != "" {
-				d, err := exitDevice(o.ExitNode)
+				d, err := exitDevice(o)
 				if err != nil {
 					x.enabled = false
 				}
@@ -329,6 +329,29 @@ func apply(c Config, geo map[string][]string, suspended map[string]bool) (err er
 	if err != nil {
 		return err
 	}
+	// Never retarget a live route. Install the blocked plan before changing the
+	// isolated daemon, then verify the selected peer before enabling forwarding.
+	blocked, switched := false, false
+	for i, o := range c.Outbounds {
+		if !o.Enabled || o.ExitSlot == "" || p.exits[i].enabled {
+			continue
+		}
+		if !blocked {
+			if err = kernelFirewall(p.nft); err != nil {
+				return err
+			}
+			blocked = true
+		}
+		if switchExit(o) {
+			switched = true
+		}
+	}
+	if switched {
+		p, err = kernelBuild(c, geo, suspended)
+		if err != nil {
+			return err
+		}
+	}
 	if _, e := kernelRun("", "nft", "list", "table", "inet", "wgtb"); e != nil {
 		if err = kernelLockdown(); err != nil {
 			return err
@@ -383,7 +406,7 @@ func apply(c Config, geo map[string][]string, suspended map[string]bool) (err er
 		for _, fam := range []string{"-4", "-6"} {
 			args := []string{fam, "route", "replace", "default"}
 			if x.tunnel == nil {
-				reg, e := exitRegistrationFor(c.Outbounds[i].ExitNode)
+				reg, e := exitRegistrationFor(c.Outbounds[i].slot())
 				if e != nil {
 					unavailable()
 					break

@@ -21,6 +21,7 @@ type Inbound struct {
 	Enabled                                                      bool
 }
 type Outbound struct {
+	ExitSlot                     string `json:",omitempty"`
 	ID, Remark, Config, ExitNode string
 	Enabled                      bool
 }
@@ -40,5 +41,7 @@ type State struct {
 	Stats                            map[string]Stats
 	Error, GeoUpdated, BGP, Firewall string
 	Categories, ExitNodes            []string
+	ExitStatus                       map[string]string
+	ExitSlots                        []string
 	Revision                         int64
 }

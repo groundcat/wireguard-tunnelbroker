@@ -15,7 +15,7 @@ Keep this file living: update the map, commands and invariants in the same commi
 
 - `types.go`: exported field names are the JSON contract for storage, backups and UI. Update `web/` and round-trip tests together. Keep the state response separate from full export.
 - `main.go`: TLS panel, single admin session, atomic config persistence, reconciliation on save. `monitor.go`: meters, UTC rollover, BIRD observations and active probes.
-- `validation.go`: normalize and validate all input before privileged work. Never accept shell hooks. `kernel.go`: reconcile only WGTB-owned interfaces, routes, rules and nftables objects. `tailscale.go`: isolated exits.
+- `validation.go`: normalize and validate all input before privileged work. Never accept shell hooks. `kernel.go`: reconcile only WGTB-owned interfaces, routes, rules and nftables objects. `tailscale.go`: discover exits read-only on the host; retarget only registered isolated sockets after blocking old flows. One enabled exit per slot. Check `tailscale.md` and `deploy/exit-run` together.
 - `geo.go`: verify and decode updates before replacing the disk cache. Keep offline tests deterministic.
 - `deploy/`: host integration. BGP is provider-specific and provisioned independently. Never edit or restart BIRD from the app.
 

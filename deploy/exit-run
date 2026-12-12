@@ -31,6 +31,14 @@ ip -6 addr replace "$prefix::1/64" dev "$host" nodad
 ip netns exec "$ns" ip -6 addr replace "$prefix::2/64" dev "$peer" nodad
 ip netns exec "$ns" sysctl -qw net.ipv6.conf.all.forwarding=1
 ip netns exec "$ns" ip route replace default via "$host_ip" dev "$peer"
+# Return translated replies to the broker before Tailscale's default-route lookup.
+for family in -4 -6; do
+  dst=$host_ip/32
+  if [[ $family == -6 ]]; then dst=$prefix::1/128; fi
+  if ! ip -n "$ns" "$family" rule show priority 1100 | grep -q 'lookup main'; then
+    ip -n "$ns" "$family" rule add priority 1100 to "$dst" lookup main
+  fi
+done
 # Never alter host DNS. A private resolv.conf avoids inheriting host MagicDNS.
 mkdir -p "/etc/netns/$ns"
 printf 'nameserver 1.1.1.1\n' > "/etc/netns/$ns/resolv.conf"
@@ -50,8 +58,12 @@ rule ns nat POSTROUTING -o tailscale0 -j MASQUERADE
 rule6() { local table=$1; shift; ip netns exec "$ns" ip6tables -w -t "$table" -C "$@" 2>/dev/null || ip netns exec "$ns" ip6tables -w -t "$table" -A "$@"; }
 rule6 filter FORWARD -i "$peer" ! -o tailscale0 -j REJECT
 rule6 nat POSTROUTING -o tailscale0 -j MASQUERADE
+# Bound TCP segments in both directions to the Tailscale TUN's 1280-byte MTU.
+# Only lower oversized MSS offers; direct WireGuard flows bypass this namespace.
+rule ns mangle FORWARD -p tcp --tcp-flags SYN,RST SYN -m tcpmss --mss 1241:65535 -j TCPMSS --set-mss 1240
+rule6 mangle FORWARD -p tcp --tcp-flags SYN,RST SYN -m tcpmss --mss 1221:65535 -j TCPMSS --set-mss 1220
 
-ip netns exec "$ns" tailscaled --tun=tailscale0 --socket="$run/tailscaled.sock" --state="$state/tailscaled.state" &
+ip netns exec "$ns" tailscaled --tun=tailscale0 --socket="$run/tailscaled.sock" --statedir="$state" --state="$state/tailscaled.state" &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
 for ((i=0;i<40;i++)); do
@@ -60,5 +72,12 @@ for ((i=0;i<40;i++)); do
   sleep 1
 done
 [[ -S "$run/tailscaled.sock" ]] || exit 1
-ip netns exec "$ns" tailscale --socket="$run/tailscaled.sock" up --exit-node="$exit_node" --accept-dns=false --accept-routes=false --netfilter-mode=off
+ts=(ip netns exec "$ns" tailscale --socket="$run/tailscaled.sock")
+# Keep the panel's last selection across a daemon restart. Set the registration
+# default only during initial enrollment, before WGTB can use this slot.
+if [[ ! -f "$state/enrolled" ]]; then
+  "${ts[@]}" up --hostname="wgtb-$name" --accept-dns=false --accept-routes=false --netfilter-mode=off --reset
+  "${ts[@]}" set --exit-node="$exit_node"
+  touch "$state/enrolled"
+fi
 wait "$pid"

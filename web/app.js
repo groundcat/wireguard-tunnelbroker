@@ -333,8 +333,13 @@
         field("ExitNode", "Exit node", x.ExitNode, {
           select: [
             ["", "Use WireGuard configuration"],
-            ...arr(state.ExitNodes).map((n) => [n, n]),
+            ...[...new Set([...arr(state.ExitNodes), x.ExitNode].filter(Boolean))].map((n) => [n, `${n} · ${state.ExitStatus?.[n] || 'Unavailable'}`]),
           ],
+          hint: "An available exit becomes ready once the daemon connects. Matching traffic is blocked while disconnected.",
+        }) +
+        field("ExitSlot", "Isolated Tailscale daemon", x.ExitSlot || (x.ExitNode ? "" : arr(state.ExitSlots)[0]), {
+          select: [ ["", "Use original registration"], ...arr(state.ExitSlots).map(n=>[n,`wgtb-${n}`]) ],
+          hint: "One enabled exit per daemon. Change the exit above to reuse this daemon.",
         }) +
         field("Config", "WireGuard configuration", x.Config, {
           textarea: true,
@@ -720,6 +725,7 @@
         x.Inbounds = new FormData(form).getAll("Inbounds");
         x.Sets = new FormData(form).getAll("Sets");
       }
+      if (type === "outbounds" && !x.ExitNode) x.ExitSlot = "";
       if (type === "outbounds" && Boolean(x.Config) === Boolean(x.ExitNode)) {
         message(
           "Specify either a WireGuard configuration or an exit node, not both.",

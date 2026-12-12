@@ -29,7 +29,7 @@ host_ip=$host_ip
 peer_ip=$peer_ip
 EOF
 cat > "$dir/$name.json" <<EOF
-{"interface":"tb$id","namespace":"tbex-$id","host_ip":"$host_ip","peer_ip":"$peer_ip"}
+{"interface":"tb$id","namespace":"tbex-$id","host_ip":"$host_ip","peer_ip":"$peer_ip","target":"$exit_node"}
 EOF
 chmod 600 "$dir/$name.env" "$dir/$name.json"
 install -m 700 "$(dirname "$0")/exit-run" /usr/local/sbin/tunnelbroker-exit-run

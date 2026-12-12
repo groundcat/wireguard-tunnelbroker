@@ -460,6 +460,7 @@ func prepare(c *Config, old Config) error {
 			}
 		}
 	}
+	usedSlots := map[string]bool{}
 	for _, o := range c.Outbounds {
 		outboundIDs[o.ID] = true
 		if (o.Config == "") == (o.ExitNode == "") {
@@ -472,6 +473,15 @@ func prepare(c *Config, old Config) error {
 		}
 		if o.ExitNode != "" && !exitNamePattern.MatchString(o.ExitNode) {
 			return fmt.Errorf("outbound %s: invalid exit node", o.ID)
+		}
+		if o.ExitSlot != "" && (o.ExitNode == "" || !exitNamePattern.MatchString(o.ExitSlot)) {
+			return errors.New("Invalid Tailscale daemon")
+		}
+		if o.Enabled && o.ExitNode != "" {
+			if usedSlots[o.slot()] {
+				return fmt.Errorf("Only one enabled exit per isolated daemon (%s). Edit the existing outbound or disable it first.", o.slot())
+			}
+			usedSlots[o.slot()] = true
 		}
 	}
 	for j := range c.Sets {

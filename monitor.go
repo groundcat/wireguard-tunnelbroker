@@ -166,14 +166,22 @@ func (b *broker) sample() bool {
 	for _, o := range b.state.Config.Outbounds {
 		t := raw[outName(o.ID)]
 		if o.ExitNode != "" {
-			t.rx, t.tx = exitUsage(o.ExitNode)
+			if o.Enabled {
+				t.rx, t.tx = exitUsage(o.slot())
+			} else {
+				t.rx = b.usage[o.ID].BaseRX
+				t.tx = b.usage[o.ID].BaseTX
+			}
 		}
 		st := record(o.ID, t)
 		if o.ExitNode != "" {
 			st.Endpoint = o.ExitNode
-			if st.Latency > 0 {
-				st.Status = "Online"
+			st.Status = b.state.ExitStatus[o.ExitNode]
+			if st.Status == "" {
+				st.Status = "Unavailable"
 			}
+			st.AllowedIPs = "0.0.0.0/0, ::/0"
+			st.DNS = "Client DNS"
 		}
 		if !o.Enabled {
 			st.Status = "Disabled"
@@ -238,7 +246,17 @@ func (b *broker) diagnostics() {
 		st.Endpoint = fmt.Sprintf("%d inbounds", used)
 		b.state.Stats[p.ID] = st
 	}
-	b.state.ExitNodes = exitNodes()
+	b.state.ExitNodes, b.state.ExitStatus, b.state.ExitSlots = exitNodes(b.state.Config.Outbounds)
+	for _, o := range b.state.Config.Outbounds {
+		if o.Enabled && o.ExitNode != "" {
+			st := b.state.Stats[o.ID]
+			st.Status = b.state.ExitStatus[o.ExitNode]
+			if st.Status == "" {
+				st.Status = "Unavailable"
+			}
+			b.state.Stats[o.ID] = st
+		}
+	}
 	var info []string
 	for _, j := range []string{"sshd", "wgtb"} {
 		out, e := command("", "fail2ban-client", "status", j)
@@ -288,7 +306,7 @@ func (b *broker) probe(id string) (Stats, error) {
 		target := "1.1.1.1"
 		var err error
 		if o.ExitNode != "" {
-			dev, err = exitDevice(o.ExitNode)
+			dev, err = exitDevice(o)
 		} else {
 			var t Tunnel
 			t, err = parseWG(o.Config, c.Settings)
@@ -313,7 +331,7 @@ func (b *broker) probe(id string) (Stats, error) {
 		}
 		var ms float64
 		if err == nil {
-			out, e := command("", "ping", "-n", "-I", dev, "-c1", "-W2", target)
+			out, e := command("", "ping", "-n", "-m", strconv.FormatUint(uint64(kernelMark(id)), 10), "-I", dev, "-c1", "-W2", target)
 			if e == nil {
 				_, tail, _ := strings.Cut(string(out), "time=")
 				fmt.Sscan(tail, &ms)
