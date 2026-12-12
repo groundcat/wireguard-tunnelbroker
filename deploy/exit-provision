@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Usage: sudo ./deploy/exit-provision NAME EXIT_NODE UPLINK HOST_IP PEER_IP
+set -euo pipefail
+(( $# == 5 )) || { echo 'usage: exit-provision NAME EXIT_NODE UPLINK HOST_IP PEER_IP' >&2; exit 2; }
+name=$1 exit_node=$2 uplink=$3 host_ip=$4 peer_ip=$5
+[[ $name =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || exit 2
+[[ $exit_node =~ ^[a-zA-Z0-9.:-]+$ && $uplink =~ ^[a-zA-Z0-9_.-]+$ ]] || exit 2
+ipv4_number() {
+  local a b c d octet
+  IFS=. read -r a b c d <<< "$1"
+  for octet in "$a" "$b" "$c" "$d"; do
+    [[ $octet =~ ^(0|[1-9][0-9]{0,2})$ ]] && (( 10#$octet <= 255 )) || return 1
+  done
+  printf '%s\n' "$(( (10#$a << 24) | (10#$b << 16) | (10#$c << 8) | 10#$d ))"
+}
+host_num=$(ipv4_number "$host_ip") && peer_num=$(ipv4_number "$peer_ip") || { echo 'invalid IPv4 address' >&2; exit 2; }
+(( (host_num & ~3) == (peer_num & ~3) && host_num != peer_num && (host_num & 3) != 0 && (host_num & 3) != 3 && (peer_num & 3) != 0 && (peer_num & 3) != 3 )) || { echo 'addresses must be two usable hosts in the same /30' >&2; exit 2; }
+[[ $(id -u) == 0 ]] || { echo 'run as root' >&2; exit 2; }
+ip link show dev "$uplink" >/dev/null
+[[ $(ip -4 route get 1.1.1.1 | sed -n 's/.* dev \([^ ]*\).*/\1/p') == "$uplink" ]] || { echo 'uplink must be the host IPv4 default egress (no host route changes are made)' >&2; exit 2; }
+id=$(printf %s "$name" | sha256sum | cut -c1-10)
+dir=/etc/wireguard-tunnelbroker/exits
+install -d -m 700 "$dir"
+umask 077
+cat > "$dir/$name.env" <<EOF
+exit_node=$exit_node
+uplink=$uplink
+host_ip=$host_ip
+peer_ip=$peer_ip
+EOF
+cat > "$dir/$name.json" <<EOF
+{"interface":"tb$id","namespace":"tbex-$id","host_ip":"$host_ip","peer_ip":"$peer_ip"}
+EOF
+chmod 600 "$dir/$name.env" "$dir/$name.json"
+install -m 700 "$(dirname "$0")/exit-run" /usr/local/sbin/tunnelbroker-exit-run
+cat > /etc/systemd/system/tunnelbroker-exit@.service <<'EOF'
+[Unit]
+Description=Isolated Tailscale exit for tunnelbroker (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/tunnelbroker-exit-run %i
+Restart=on-failure
+RestartSec=15s
+TimeoutStartSec=0
+
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable --now "tunnelbroker-exit@$name.service"

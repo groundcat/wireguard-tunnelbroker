@@ -1,0 +1,19 @@
+#!/bin/sh
+# Run as root from a staged directory containing the binary and deploy/.
+set -eu
+install -m755 wgtb /usr/local/sbin/wgtb.next
+mv /usr/local/sbin/wgtb.next /usr/local/sbin/wgtb
+install -d -m700 /var/lib/wgtb
+install -m644 deploy/wgtb*.service /etc/systemd/system/
+install -m755 deploy/tune /usr/local/sbin/wgtb-tune
+install -m644 deploy/90-wgtb.sysctl /etc/sysctl.d/90-wgtb.conf
+install -m644 deploy/filter.ini /etc/fail2ban/filter.d/wgtb.conf
+install -m644 deploy/jail.local /etc/fail2ban/jail.d/wgtb.local
+sysctl -p /etc/sysctl.d/90-wgtb.conf
+modprobe wireguard
+echo wireguard >/etc/modules-load.d/wgtb.conf
+systemctl daemon-reload
+systemctl enable --now fail2ban wgtb-tune
+fail2ban-client reload
+fail2ban-client status sshd
+fail2ban-client status wgtb

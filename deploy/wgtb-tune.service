@@ -1,0 +1,11 @@
+[Unit]
+Description=Tune physical uplink offloads for forwarded UDP
+After=network-online.target
+Wants=network-online.target
+Before=wgtb.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/wgtb-tune
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target

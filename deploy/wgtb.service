@@ -1,0 +1,32 @@
+[Unit]
+Description=WireGuard Tunnelbroker
+After=network-online.target bird.service fail2ban.service tailscaled.service
+Wants=network-online.target
+Requires=fail2ban.service
+PartOf=fail2ban.service
+
+[Service]
+StateDirectory=wgtb
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/wgtb
+UMask=0077
+ExecStartPre=/bin/sh -c 'for n in 1 2 3 4 5 6 7 8 9 10; do fail2ban-client ping && exit 0; sleep 1; done; exit 1'
+ExecStartPre=/usr/bin/fail2ban-client status sshd
+ExecStartPre=/usr/bin/fail2ban-client status wgtb
+ExecStart=/usr/local/sbin/wgtb
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_DAC_READ_SEARCH
+SupplementaryGroups=bird
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+Environment=GOMEMLIMIT=300MiB
+
+[Install]
+WantedBy=multi-user.target

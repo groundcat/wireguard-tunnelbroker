@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Root-only systemd service entrypoint; provision with exit-provision.
+set -euo pipefail
+name=${1:?name required}
+[[ $name =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] || exit 2
+config=/etc/wireguard-tunnelbroker/exits/$name.env
+[[ -f $config && ! -L $config && $(stat -c %u "$config") == 0 && $(stat -c %a "$config") == 600 ]] || exit 2
+# The file is written by exit-provision and is root-only.
+source "$config"
+id=$(printf %s "$name" | sha256sum | cut -c1-10)
+host=tb$id
+peer=te$id
+ns=tbex-$id
+run=/run/wireguard-tunnelbroker/exits/$name
+state=/var/lib/wireguard-tunnelbroker/exits/$name
+mkdir -p "$run" "$state"
+chmod 700 "$run" "$state"
+
+if ! ip netns list | grep -qE "^${ns}( |$)"; then ip netns add "$ns"; fi
+ip netns exec "$ns" ip link set lo up
+if ! ip link show dev "$host" >/dev/null 2>&1; then
+  ip link add "$host" type veth peer name "$peer"
+  ip link set "$peer" netns "$ns"
+fi
+ip addr replace "$host_ip/30" dev "$host"
+ip link set "$host" up
+ip netns exec "$ns" ip addr replace "$peer_ip/30" dev "$peer"
+ip netns exec "$ns" ip link set "$peer" up
+prefix="fd57:${id:0:4}:${id:4:4}:${id:8:2}"
+ip -6 addr replace "$prefix::1/64" dev "$host" nodad
+ip netns exec "$ns" ip -6 addr replace "$prefix::2/64" dev "$peer" nodad
+ip netns exec "$ns" sysctl -qw net.ipv6.conf.all.forwarding=1
+ip netns exec "$ns" ip route replace default via "$host_ip" dev "$peer"
+# Never alter host DNS. A private resolv.conf avoids inheriting host MagicDNS.
+mkdir -p "/etc/netns/$ns"
+printf 'nameserver 1.1.1.1\n' > "/etc/netns/$ns/resolv.conf"
+sysctl -qw net.ipv4.ip_forward=1
+ip netns exec "$ns" sysctl -qw net.ipv4.ip_forward=1
+
+rule() { local scope=$1 table=$2; shift 2; if [[ $scope == host ]]; then iptables -w -t "$table" -C "$@" 2>/dev/null || iptables -w -t "$table" -A "$@"; else ip netns exec "$ns" iptables -w -t "$table" -C "$@" 2>/dev/null || ip netns exec "$ns" iptables -w -t "$table" -A "$@"; fi; }
+# Underlay transport from this namespace may only reach the chosen physical uplink.
+rule host filter FORWARD -i "$host" -o "$uplink" -j ACCEPT
+rule host filter FORWARD -i "$uplink" -o "$host" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+rule host nat POSTROUTING -s "$peer_ip/32" -o "$uplink" -j MASQUERADE
+# SNAT broker packets on the namespace side before entering the exit tunnel.
+rule ns filter FORWARD -i "$peer" -o tailscale0 -j ACCEPT
+rule ns filter FORWARD -i tailscale0 -o "$peer" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+rule ns filter FORWARD -i "$peer" ! -o tailscale0 -j REJECT
+rule ns nat POSTROUTING -o tailscale0 -j MASQUERADE
+rule6() { local table=$1; shift; ip netns exec "$ns" ip6tables -w -t "$table" -C "$@" 2>/dev/null || ip netns exec "$ns" ip6tables -w -t "$table" -A "$@"; }
+rule6 filter FORWARD -i "$peer" ! -o tailscale0 -j REJECT
+rule6 nat POSTROUTING -o tailscale0 -j MASQUERADE
+
+ip netns exec "$ns" tailscaled --tun=tailscale0 --socket="$run/tailscaled.sock" --state="$state/tailscaled.state" &
+pid=$!
+trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
+for ((i=0;i<40;i++)); do
+  [[ -S "$run/tailscaled.sock" ]] && break
+  kill -0 "$pid" 2>/dev/null || exit 1
+  sleep 1
+done
+[[ -S "$run/tailscaled.sock" ]] || exit 1
+ip netns exec "$ns" tailscale --socket="$run/tailscaled.sock" up --exit-node="$exit_node" --accept-dns=false --accept-routes=false --netfilter-mode=off
+wait "$pid"

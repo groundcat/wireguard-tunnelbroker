@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+nic=$(ip -4 route show default | awk 'NR==1 {for(i=1;i<NF;i++) if($i=="dev") print $(i+1)}')
+[ -n "$nic" ] || exit 0
+for feature in 'rx-gro-list off' 'rx-udp-gro-forwarding on' 'tx-udp-segmentation on'; do
+    ethtool -K "$nic" $feature || true
+done
+# Avoid software steering where the hardware already provides a queue per CPU.
+cpus=$(nproc)
+queues=/sys/class/net/$nic/queues
+set -- "$queues"/rx-*
+if [ "$cpus" -gt "$#" ] && [ "$cpus" -le 32 ]; then
+    mask=$(printf '%x' "$(((1<<cpus)-1))")
+    for path in "$queues"/rx-*/rps_cpus; do echo "$mask" >"$path" || true; done
+fi
+set -- "$queues"/tx-*
+if [ "$#" -gt 1 ] && [ "$cpus" -le 32 ]; then
+    for path in "$queues"/tx-*/xps_cpus; do
+        idx=${path%/*}; idx=${idx##*-}; mask=0
+        while [ "$idx" -lt "$cpus" ]; do mask=$((mask | (1<<idx))); idx=$((idx+$#)); done
+        printf '%x\n' "$mask" >"$path" || true
+    done
+fi
