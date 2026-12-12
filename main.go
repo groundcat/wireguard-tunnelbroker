@@ -30,13 +30,14 @@ var assets embed.FS
 
 type broker struct {
 	sync.Mutex
-	state    State
-	geo      map[string][]string
-	usage    map[string]meter
-	session  string
-	until    time.Time
-	updating sync.Mutex
-	login    sync.Mutex
+	panelAddr string // actual bound socket; a pending Listen change needs a restart
+	state     State
+	geo       map[string][]string
+	usage     map[string]meter
+	session   string
+	until     time.Time
+	updating  sync.Mutex
+	login     sync.Mutex
 }
 
 func secret() string { var b [32]byte; rand.Read(b[:]); return hex.EncodeToString(b[:]) }
@@ -168,6 +169,11 @@ func main() {
 	} else {
 		log.Print(e)
 	}
+	listener, err := net.Listen("tcp", b.state.Config.Settings.Listen)
+	if err != nil {
+		log.Fatal(err)
+	}
+	b.panelAddr = listener.Addr().String()
 	b.sample()
 	b.sync()
 	b.diagnostics()
@@ -208,7 +214,7 @@ func main() {
 		w.Header().Set("Cache-Control", "no-store")
 		mux.ServeHTTP(w, r)
 	})}
-	log.Fatal(srv.ListenAndServeTLS("panel.crt", "panel.key"))
+	log.Fatal(srv.ServeTLS(listener, "panel.crt", "panel.key"))
 }
 func (b *broker) missingGeo() bool { b.Lock(); defer b.Unlock(); return len(b.geo) == 0 }
 

@@ -147,7 +147,28 @@ func kernelBuild(c Config, geo map[string][]string, suspended map[string]bool) (
 	var n strings.Builder
 	n.WriteString("add table inet wgtb\nadd chain inet wgtb classify { type filter hook prerouting priority mangle; policy accept; }\nadd chain inet wgtb wgtb_sources\nadd chain inet wgtb forward { type filter hook forward priority -10; policy accept; }\nadd chain inet wgtb input { type filter hook input priority -10; policy accept; }\nadd chain inet wgtb nat { type nat hook postrouting priority srcnat; policy accept; }\n")
 	fmt.Fprintf(&n, "add rule inet wgtb classify iifname \"wgtb0\" meta mark set %d jump wgtb_sources\n", kernelDirect)
+	// Only the bound panel socket is reachable through host isolation. Match
+	// wildcard listeners against local addresses, never forwarded HTTPS flows.
+	panel := ""
+	if addr, e := netip.ParseAddrPort(c.Settings.Listen); e == nil && addr.Port() != 0 {
+		ip := addr.Addr().Unmap()
+		switch {
+		case ip.IsLoopback() || ip.Zone() != "":
+		case ip.IsUnspecified():
+			panel = "fib daddr type local"
+		case ip.Is4():
+			panel = "ip daddr " + ip.String()
+		default:
+			panel = "ip6 daddr " + ip.String()
+		}
+		if panel != "" {
+			panel += fmt.Sprintf(" tcp dport %d", addr.Port())
+		}
+	}
 	if c.Settings.Isolate {
+		if panel != "" {
+			fmt.Fprintf(&n, "add rule inet wgtb input iifname \"wgtb0\" %s accept\n", panel)
+		}
 		n.WriteString("add rule inet wgtb forward iifname \"wgtb0\" oifname \"wgtb0\" drop\nadd rule inet wgtb input iifname \"wgtb0\" drop\n")
 	}
 	// Validate current sources as well as cryptographic AllowedIPs; suspended peers stop immediately.
@@ -171,6 +192,9 @@ func kernelBuild(c Config, geo map[string][]string, suspended map[string]bool) (
 	n.Reset()
 	n.WriteString(text)
 	n.WriteString("add rule inet wgtb wgtb_sources drop\n")
+	if panel != "" {
+		fmt.Fprintf(&n, "add rule inet wgtb wgtb_rules %s accept\n", panel)
+	}
 	// Replies to unsolicited public connections must keep the advertised source
 	// even when the client sends its own new connections through an exit.
 	fmt.Fprintf(&n, "add rule inet wgtb wgtb_rules ct direction reply meta mark set %d accept\n", kernelDirect)

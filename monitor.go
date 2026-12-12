@@ -84,7 +84,9 @@ func (b *broker) sync() error {
 	for _, i := range b.state.Config.Inbounds {
 		stopped[i.ID] = suspendedReason(i, b.usage[i.ID], time.Now()) != ""
 	}
-	err := apply(b.state.Config, b.geo, stopped)
+	active := b.state.Config
+	active.Settings.Listen = b.panelAddr
+	err := apply(active, b.geo, stopped)
 	if err != nil {
 		if b.state.Error != err.Error() {
 			log.Printf("Reconcile: %v", err)

@@ -33,6 +33,29 @@ func TestKernelOrderedDisabledAndIsolation(t *testing.T) {
 	}
 }
 
+func TestPanelThroughIsolatedTunnel(t *testing.T) {
+	for listen, match := range map[string]string{"192.0.2.10:8443": "ip daddr 192.0.2.10 tcp dport 8443", "[2001:db8:1::1]:9443": "ip6 daddr 2001:db8:1::1 tcp dport 9443", "[::]:443": "fib daddr type local tcp dport 443", "127.0.0.1:8443": ""} {
+		c := kernelTestConfig()
+		c.Settings.Listen = listen
+		c.Rules = []Rule{{Enabled: true, Action: "block"}}
+		p, err := kernelBuild(c, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if match == "" {
+			if strings.Contains(p.nft, "tcp dport") {
+				t.Fatal("loopback exposed")
+			}
+			continue
+		}
+		for before, after := range map[string]string{`input iifname "wgtb0" ` + match + " accept": `input iifname "wgtb0" drop`, "wgtb_rules " + match + " accept": "wgtb_rules meta nfproto ipv4 drop"} {
+			if i := strings.Index(p.nft, before); i < 0 || i >= strings.Index(p.nft, after) {
+				t.Fatal(listen, p.nft)
+			}
+		}
+	}
+}
+
 func TestKernelGeoUnionAndSuspension(t *testing.T) {
 	c := kernelTestConfig()
 	c.Sets = []IPSet{{ID: "s", Categories: "CN", CIDRs: "198.51.100.0/24"}}

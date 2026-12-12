@@ -21,7 +21,9 @@ an empty resolved category matches none. Unmatched traffic is direct. Disabled
 or unavailable exits drop only their selected traffic. Other invalid configurations
 use an ingress lockdown. Suspended
 inbounds are removed from both WireGuard and the source filter. Isolation blocks
-local input and forwarding from the inbound interface back to itself.
+local input and forwarding from the inbound interface back to itself, except
+for TCP to the active non-loopback panel listener. This exception follows the
+bound socket, not a pending listener change, and precedes destination rules.
 
 Redirects use dedicated routing tables with unreachable defaults, terminal
 policy prohibitions, and an output-device firewall check. Only redirected
