@@ -10,6 +10,30 @@ func kernelTestConfig() Config {
 	return Config{Settings: Settings{PrivateKey: newKey(), Port: 51820, Isolate: true}, Inbounds: []Inbound{{ID: "111111111111", PrivateKey: newKey(), IPv4: "192.0.2.1/32", IPv6: "2001:db8::/64", Enabled: true}}, Outbounds: []Outbound{{ID: "aaaaaaaaaaaa", Enabled: false}}}
 }
 
+func TestUDPListeners(t *testing.T) {
+	c := kernelTestConfig()
+	for _, bad := range []string{"0.0.0.0:443", "[::]:443", "vpn.test:443", "192.0.2.1:51820", "192.0.2.1:0", "192.0.2.1:443,192.0.2.1:443", "192.0.2.1:443;drop"} {
+		c.Settings.UDPListeners = bad
+		if _, err := kernelBuild(c, nil, nil); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	c.Settings.UDPListeners = "192.0.2.10:443, [2001:db8::5]:51821"
+	c.Settings.Endpoint = "192.0.2.10:443"
+	p, err := kernelBuild(c, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rule := range []string{`iifname != "wgtb0" ip daddr 192.0.2.10 udp dport 443 fib daddr type local dnat ip to 192.0.2.10:51820`, `iifname != "wgtb0" ip6 daddr 2001:db8::5 udp dport 51821 fib daddr type local dnat ip6 to [2001:db8::5]:51820`} {
+		if !strings.Contains(p.nft, rule) {
+			t.Fatal(p.nft)
+		}
+	}
+	if !strings.Contains(p.inbound, "ListenPort = 51820") || !strings.Contains(client(c, c.Inbounds[0]), "Endpoint = 192.0.2.10:443") {
+		t.Fatal("profile and kernel ports must be independent")
+	}
+}
+
 func TestKernelOrderedDisabledAndIsolation(t *testing.T) {
 	c := kernelTestConfig()
 	c.Rules = []Rule{{Enabled: true, Action: "block", Destinations: "203.0.113.0/24"}, {Enabled: true, Action: "aaaaaaaaaaaa"}, {Enabled: true, Action: "direct"}}

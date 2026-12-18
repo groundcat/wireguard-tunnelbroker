@@ -9,6 +9,7 @@ type Config struct {
 	Rules     []Rule
 }
 type Settings struct {
+	UDPListeners                                                      string `json:",omitempty"`
 	Username, PasswordHash, Endpoint, PrivateKey, DNS, OutDNS, Listen string
 	Port, MTU, Keepalive, OutMTU, OutKeepalive                        int
 	Isolate                                                           bool

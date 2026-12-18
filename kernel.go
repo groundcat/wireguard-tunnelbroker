@@ -145,8 +145,23 @@ func kernelBuild(c Config, geo map[string][]string, suspended map[string]bool) (
 		sets[s.ID] = s
 	}
 	var n strings.Builder
+	listeners, e := udpListeners(c.Settings)
+	if e != nil {
+		return p, e
+	}
 	n.WriteString("add table inet wgtb\nadd chain inet wgtb classify { type filter hook prerouting priority mangle; policy accept; }\nadd chain inet wgtb wgtb_sources\nadd chain inet wgtb forward { type filter hook forward priority -10; policy accept; }\nadd chain inet wgtb input { type filter hook input priority -10; policy accept; }\nadd chain inet wgtb nat { type nat hook postrouting priority srcnat; policy accept; }\n")
 	fmt.Fprintf(&n, "add rule inet wgtb classify iifname \"wgtb0\" meta mark set %d jump wgtb_sources\n", kernelDirect)
+	if len(listeners) > 0 {
+		n.WriteString("add chain inet wgtb wg_udp { type nat hook prerouting priority dstnat; policy accept; }\n")
+		for _, ap := range listeners {
+			family := "ip"
+			if ap.Addr().Is6() {
+				family = "ip6"
+			}
+			// Preserve the exact destination address on multihomed servers.
+			fmt.Fprintf(&n, "add rule inet wgtb wg_udp iifname != \"wgtb0\" %s daddr %s udp dport %d fib daddr type local dnat %s to %s\n", family, ap.Addr(), ap.Port(), family, netip.AddrPortFrom(ap.Addr(), uint16(c.Settings.Port)))
+		}
+	}
 	// Only the bound panel socket is reachable through host isolation. Match
 	// wildcard listeners against local addresses, never forwarded HTTPS flows.
 	panel := ""

@@ -65,6 +65,12 @@ Open `https://<transport>:8443/`, verify the certificate fingerprint out of band
 
 **Example router:** given `2001:db8:1234:ab00::/56`, the profile uses `2001:db8:1234:ab00::1/128`. Route `2001:db8:1234:ab01::/64` to LAN 1 and `2001:db8:1234:ab02::/64` to LAN 2, enable IPv6 forwarding and router advertisements there, and route replies sourced from that `/56` back over WireGuard. Disable masquerading for those networks. A routed IPv4 `/29` can similarly serve downstream hosts. WGTB does not configure the client router or provide DHCP-PD. The server's AllowedIPs enforce source ownership; the editor's Allowed IPs field controls destinations in the downloaded client profile. Restricting those destinations also limits which public senders a client accepts through the tunnel.
 
+### Client sends bytes but receives none
+
+Check `wg show wgtb0` for a recent handshake. If none appears, compare the client's endpoint and server public key with a fresh profile. During a reconnect, check for handshake packets on the server uplink, for example `tcpdump -ni eth0 'udp port 51820'`. If packets leave the client but never reach the uplink, test another UDP port before changing DNS, MTU or routing rules.
+
+In **Settings → Extra WireGuard UDP listeners**, enter unused local address and port pairs such as `192.0.2.10:443, 192.0.2.10:51821`. Allow the selected UDP ports upstream. WGTB maps these addresses to the main kernel WireGuard socket using nftables. Do not use a port already reserved for another UDP service such as HTTP/3. TCP ports are independent. Set **Public endpoint** to the preferred address and port for future profile downloads. Existing clients must update `Endpoint` manually or import the refreshed profile; keep each device's own keys. Changing this setting does not push updates to devices.
+
 ## Routing and exits
 
 - Add reusable **IP sets** from CIDRs and uppercase GeoIP categories. Data comes from [Loyalsoldier/v2ray-rules-dat](https://github.com/Loyalsoldier/v2ray-rules-dat). WGTB checks hourly, updating after 24 hours, verifies the published SHA-256, decodes the protobuf locally, and keeps the previous cache on failure. No GeoSite or domain matching.

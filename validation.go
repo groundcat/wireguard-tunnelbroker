@@ -66,6 +66,21 @@ func id() string {
 func port(n int) bool         { return n >= 1 && n <= 65535 }
 func optionalPort(n int) bool { return n == 0 || port(n) }
 
+// Extra listeners are literal local sockets, never DNS names or wildcard ports.
+func udpListeners(s Settings) ([]netip.AddrPort, error) {
+	var result []netip.AddrPort
+	seen := map[netip.AddrPort]bool{}
+	for _, v := range split(s.UDPListeners) {
+		ap, e := netip.ParseAddrPort(v)
+		if e != nil || ap.Port() == 0 || !ap.Addr().IsGlobalUnicast() || ap.Addr().Is4In6() || ap.Addr().Zone() != "" || int(ap.Port()) == s.Port || !port(s.Port) || seen[ap] {
+			return nil, fmt.Errorf("invalid or duplicate extra WireGuard UDP listener %q; use a local IP:port distinct from the main port", v)
+		}
+		seen[ap] = true
+		result = append(result, ap)
+	}
+	return result, nil
+}
+
 func hostPort(s string) error {
 	h, p, err := net.SplitHostPort(s)
 	if err != nil || h == "" {
@@ -312,6 +327,9 @@ func prepare(c *Config, old Config) error {
 		return err
 	}
 	c.Settings = s
+	if _, err := udpListeners(s); err != nil {
+		return err
+	}
 	seen := map[string]bool{}
 	add := func(v *string) error {
 		if *v == "" {

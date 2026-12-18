@@ -25,6 +25,11 @@ local input and forwarding from the inbound interface back to itself, except
 for TCP to the active non-loopback panel listener. This exception follows the
 bound socket, not a pending listener change, and precedes destination rules.
 
+Optional `Settings.UDPListeners` are literal local IP:port pairs. The `wg_udp`
+prerouting chain translates only outer UDP to the same local address on the
+primary WireGuard port. It excludes `wgtb0` ingress and checks local destination
+ownership so a client hosting the same UDP port keeps its own traffic.
+
 Redirects use dedicated routing tables with unreachable defaults, terminal
 policy prohibitions, and an output-device firewall check. Only redirected
 traffic exiting its selected device is masqueraded. Direct traffic and WireGuard
